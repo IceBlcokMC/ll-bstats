@@ -1,11 +1,12 @@
 #include "Telemetry.h"
-#include "ll-bstats/bstats/Bukkit.h"
+#include "ll-bstats/bstats/Metrics.h"
 
 #include "ll/api/Versions.h"
 #include "ll/api/coro/ConditionVariable.h"
 #include "ll/api/coro/CoroTask.h"
 #include "ll/api/io/FileUtils.h"
 #include "ll/api/mod/Mod.h"
+#include "ll/api/reflection/Serialization.h"
 #include "ll/api/service/Bedrock.h"
 #include "ll/api/thread/ThreadPoolExecutor.h"
 #include "ll/api/utils/RandomUtils.h"
@@ -27,25 +28,19 @@
 #include "cpr/cpr.h"
 #include "cpr/cprtypes.h"
 
-#include "magic_enum/magic_enum.hpp"
-
 #include <atomic>
 #include <chrono>
 #include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
-#include <unordered_map>
 
 
 namespace ll_bstats {
 
-Telemetry::Telemetry(int pluginId, std::string pluginVersion) {
-    payload                       = bstats::bukkit::BukkitPayload{getServiceUUID(), pluginId};
-    payload.service.pluginVersion = std::move(pluginVersion);
-}
+Telemetry::Telemetry(int pluginId, std::string const& pluginVersion)
+: bukkit::Metrics(getServerUUID(), pluginId, pluginVersion) {}
 Telemetry::~Telemetry() { shutdown(); };
-
 
 std::string const& Telemetry::getServiceUUID() {
     static std::optional<std::string> uuid;
@@ -63,35 +58,42 @@ std::string const& Telemetry::getServiceUUID() {
 }
 
 void Telemetry::initConstant() {
-    payload.osArch    = "amd64";
-    payload.coreCount = std::thread::hardware_concurrency();
+    setOsArch("amd64");
+    setCoreCount(std::thread::hardware_concurrency());
+    setOsName(ll::sys_utils::isWine() ? "Linux" : "Windows");
+    setOsVersion(ll::sys_utils::getSystemVersion().to_string());
+    setMinecraftVersion(ll::getGameVersion().to_string());
 
 #ifdef LL_PLAT_S
-    payload.onlineMode = ll::service::getPropertiesSettings().value().mIsOnlineMode;
+    setOnlineMode(ll::service::getPropertiesSettings().value().mIsOnlineMode);
 #elif LL_PLAT_C
-    payload.onlineMode = true;
+    setOnlineMode(true); // TODO: get online mode from config
 #endif
-
-    payload.osName    = ll::sys_utils::isWine() ? "Linux" : "Windows";
-    payload.osVersion = ll::sys_utils::getSystemVersion().to_string();
-
-    payload.bukkitVersion = ll::getGameVersion().to_string();
 }
 
 void Telemetry::collect() {
-    payload.playerAmount =
-        ll::service::getLevel().transform([](auto& level) { return level.getActivePlayerCount(); }).value_or(0);
+    setPlayerAmount(
+        ll::service::getLevel().transform([](auto& level) { return level.getActivePlayerCount(); }).value_or(0)
+    );
 }
+
+bool Telemetry::isRunning() const { return isRunning_.load(); }
 
 void Telemetry::submit() {
     try {
         collect();
 
+        auto body = ll::reflection::serialize<nlohmann::json>(payload);
+        if (!body.has_value()) {
+            return;
+        }
+        auto bodyStr = body.value().dump();
+
         cpr::Post(
             cpr::Url{
-                bstats::bukkit::BukkitPayload::PostUrl
+                kApiEndpoint
         },
-            cpr::Body{payload.to_json().dump()},
+            cpr::Body{bodyStr},
             cpr::Header{
                 {"Accept", "application/json"},
                 {"Content-Type", "application/json"},
@@ -102,10 +104,19 @@ void Telemetry::submit() {
 }
 
 void Telemetry::launch(ll::thread::ThreadPoolExecutor& executor) {
+    if (isRunning_.exchange(true)) {
+        return; // 之前已是 true，说明已启动过
+    }
+
     initConstant();
 
-    quit = std::make_shared<std::atomic<bool>>(false);
-    cv   = std::make_shared<ll::coro::ConditionVariable>();
+    if (quit == nullptr || cv == nullptr) {
+        quit = std::make_shared<std::atomic<bool>>(false);
+        cv   = std::make_shared<ll::coro::ConditionVariable>();
+    } else {
+        quit->store(false);
+    }
+
     ll::coro::keepThis([sleep = cv, quit = quit, this]() -> ll::coro::CoroTask<> {
         co_await sleep->waitFor(std::chrono::minutes{1} * ll::random_utils::rand(3.0, 6.0));
         if (!quit->load()) {
@@ -123,7 +134,7 @@ void Telemetry::launch(ll::thread::ThreadPoolExecutor& executor) {
             submit();
         }
         co_return;
-    }).launch(executor);
+    }).launch(executor, [this](auto) { isRunning_.store(false); });
 }
 
 void Telemetry::shutdown() {

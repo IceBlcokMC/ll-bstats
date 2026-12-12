@@ -1,7 +1,8 @@
 #pragma once
+#include <atomic>
 #include <memory>
 
-#include "ll-bstats/bstats/Bukkit.h"
+#include "ll-bstats/bstats/Metrics.h"
 
 #include "ll/api/thread/ThreadPoolExecutor.h"
 
@@ -11,17 +12,14 @@ class ConditionVariable;
 
 namespace ll_bstats {
 
-
-class Telemetry {
-protected:
-    bstats::bukkit::BukkitPayload payload;
-
+class Telemetry : public bukkit::Metrics {
 private:
+    std::atomic_bool                             isRunning_{false};
     std::shared_ptr<std::atomic<bool>>           quit{nullptr};
     std::shared_ptr<ll::coro::ConditionVariable> cv{nullptr};
 
 public:
-    explicit Telemetry(int pluginId, std::string pluginVersion);
+    explicit Telemetry(int pluginId, std::string const& pluginVersion);
     virtual ~Telemetry();
 
     static std::string const& getServiceUUID();
@@ -29,6 +27,8 @@ public:
     virtual void initConstant();
 
     virtual void collect();
+
+    bool isRunning() const;
 
     // collects and submits the data
     void submit();
