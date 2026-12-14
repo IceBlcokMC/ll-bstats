@@ -6,7 +6,6 @@
 #include "ll/api/coro/CoroTask.h"
 #include "ll/api/io/FileUtils.h"
 #include "ll/api/mod/Mod.h"
-#include "ll/api/reflection/Serialization.h"
 #include "ll/api/service/Bedrock.h"
 #include "ll/api/thread/ThreadPoolExecutor.h"
 #include "ll/api/utils/RandomUtils.h"
@@ -19,9 +18,6 @@
 #include "mc/server/PropertiesSettings.h"
 #include "mc/world/actor/player/Player.h"
 #include "mc/world/level/Level.h"
-
-#include "nlohmann/json.hpp"
-#include "nlohmann/json_fwd.hpp"
 
 #include "cpr/api.h"
 #include "cpr/body.h"
@@ -39,7 +35,9 @@
 namespace ll_bstats {
 
 Telemetry::Telemetry(int pluginId, std::string const& pluginVersion)
-: bukkit::Metrics(getServerUUID(), pluginId, pluginVersion) {}
+: bukkit::Metrics(getServiceUUID(), pluginId, pluginVersion),
+  quit(std::make_shared<std::atomic<bool>>(false)),
+  cv(std::make_shared<ll::coro::ConditionVariable>()) {}
 Telemetry::~Telemetry() { shutdown(); };
 
 std::string const& Telemetry::getServiceUUID() {
@@ -57,7 +55,7 @@ std::string const& Telemetry::getServiceUUID() {
     return uuid.value();
 }
 
-void Telemetry::initConstant() {
+void Telemetry::initCharts() {
     setOsArch("amd64");
     setCoreCount(std::thread::hardware_concurrency());
     setOsName(ll::sys_utils::isWine() ? "Linux" : "Windows");
@@ -75,6 +73,7 @@ void Telemetry::collect() {
     setPlayerAmount(
         ll::service::getLevel().transform([](auto& level) { return level.getActivePlayerCount(); }).value_or(0)
     );
+    this->dispatchChartUpdater();
 }
 
 bool Telemetry::isRunning() const { return isRunning_.load(); }
@@ -83,7 +82,7 @@ void Telemetry::submit() {
     try {
         collect();
 
-        auto body = ll::reflection::serialize<nlohmann::json>(payload);
+        auto body = getRequestObject();
         if (!body.has_value()) {
             return;
         }
@@ -108,15 +107,12 @@ void Telemetry::launch(ll::thread::ThreadPoolExecutor& executor) {
         return; // 之前已是 true，说明已启动过
     }
 
-    initConstant();
-
-    if (quit == nullptr || cv == nullptr) {
-        quit = std::make_shared<std::atomic<bool>>(false);
-        cv   = std::make_shared<ll::coro::ConditionVariable>();
-    } else {
-        quit->store(false);
+    if (!isInited_) {
+        isInited_ = true;
+        initCharts();
     }
 
+    quit->store(false);
     ll::coro::keepThis([sleep = cv, quit = quit, this]() -> ll::coro::CoroTask<> {
         co_await sleep->waitFor(std::chrono::minutes{1} * ll::random_utils::rand(3.0, 6.0));
         if (!quit->load()) {

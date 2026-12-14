@@ -2,18 +2,28 @@
 #include "BukkitProtocolPayload.h"
 #include "ll-bstats/bstats/Charts.h"
 #include <algorithm>
+#include <functional>
+#include <unordered_map>
+
+#include "nlohmann/json.hpp"
+#include "nlohmann/json_fwd.hpp"
+
+#include "ll/api/reflection/Serialization.h"
 
 namespace ll_bstats::bukkit {
 
 class Metrics {
 protected:
-    BukkitProtocolPayload payload;
+    BukkitProtocolPayload payload{};
+
+    using CustomChartUpdater = std::function<void(CustomChart& chart)>;
+    std::unordered_map<std::string, CustomChartUpdater> updaters{};
 
 public:
     inline static constexpr std::string_view kApiEndpoint = "https://bstats.org/api/v2/data/bukkit";
 
     inline explicit Metrics(std::string_view serverUUID, int pluginId, std::string_view pluginVersion)
-    : payload(BukkitProtocolPayload::make(serverUUID, pluginId, pluginVersion)) {}
+    : payload(BukkitProtocolPayload::create(serverUUID, pluginId, pluginVersion)) {}
 
     [[nodiscard]] inline std::string const& getServerUUID() const { return payload.serverUUID; }
 
@@ -60,8 +70,18 @@ public:
     [[nodiscard]] inline CustomCharts&       getCustomCharts() { return payload.service.customCharts; }
     [[nodiscard]] inline CustomCharts const& getCustomCharts() const { return payload.service.customCharts; }
 
-    inline void addCustomChart(CustomChart chart) { payload.service.customCharts.emplace_back(std::move(chart)); }
-    inline void addCustomChart(CustomChart&& chart) { payload.service.customCharts.emplace_back(std::move(chart)); }
+    template <typename T>
+    inline void addCustomChart(std::string const& chartId, T::value_type value, CustomChartUpdater updater) {
+        auto chart = CustomChart::create<T>(chartId, std::move(value));
+        payload.service.customCharts.emplace_back(std::move(chart));
+        if (updater) {
+            updaters.emplace(chartId, std::move(updater));
+        }
+    }
+    template <typename T>
+    inline void addCustomChart(std::string_view chartId, T::value_type value, CustomChartUpdater updater) {
+        addCustomChart<T>(std::string{chartId}, std::move(value), std::move(updater));
+    }
 
     [[nodiscard]] inline CustomChart* getCustomChart(std::string_view chartId) {
         auto iter = std::find_if(
@@ -74,6 +94,35 @@ public:
         }
         return nullptr;
     };
+
+protected:
+    inline void dispatchChartUpdater() {
+        for (auto& chart : getCustomCharts()) {
+            auto updater = updaters.find(chart.chartId);
+            if (updater != updaters.end()) {
+                updater->second(chart);
+            }
+        }
+    }
+
+    inline auto getRequestObject() const {
+        auto expected = ll::reflection::serialize<nlohmann::json>(payload);
+        if (!expected.has_value()) {
+            return expected;
+        }
+        // only non-null custom charts are sent
+        auto& json = expected.value();
+        if (auto& charts = json["service"]["customCharts"]; charts.is_array()) {
+            nlohmann::json filtered = nlohmann::json::array();
+            for (auto& item : charts) {
+                if (!item.is_null()) {
+                    filtered.push_back(std::move(item));
+                }
+            }
+            charts = std::move(filtered);
+        }
+        return expected;
+    }
 };
 
 

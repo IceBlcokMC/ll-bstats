@@ -14,6 +14,7 @@ namespace ll_bstats {
 
 class Telemetry : public bukkit::Metrics {
 private:
+    bool                                         isInited_{false};
     std::atomic_bool                             isRunning_{false};
     std::shared_ptr<std::atomic<bool>>           quit{nullptr};
     std::shared_ptr<ll::coro::ConditionVariable> cv{nullptr};
@@ -24,7 +25,7 @@ public:
 
     static std::string const& getServiceUUID();
 
-    virtual void initConstant();
+    virtual void initCharts();
 
     virtual void collect();
 

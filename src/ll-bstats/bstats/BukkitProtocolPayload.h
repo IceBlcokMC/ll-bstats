@@ -8,31 +8,31 @@
 namespace ll_bstats::bukkit {
 
 struct BukkitProtocolPayload {
-    std::string serverUUID; // UUID of the server (required)
+    std::string serverUUID{}; // UUID of the server (required)
     struct Service {
         int                        id{};            // plugin id (required)
-        CustomCharts               customCharts;    // Custom charts
+        CustomCharts               customCharts{};  // Custom charts
         std::optional<std::string> pluginVersion{}; // Plugin version (mapping to 'pluginVersion')
     } service;
 
-    std::optional<std::string> osArch;       // Operating system architecture (mapping to 'osArch')
-    std::optional<int>         coreCount;    // Number of CPU cores (mapping to 'coreCount')
-    std::optional<int>         onlineMode;   // 1: online, 0: offline (mapping to 'onlineMode')
-    std::optional<int>         playerAmount; // Number of online players (mapping to 'players')
+    std::optional<std::string> osArch{};       // Operating system architecture (mapping to 'osArch')
+    std::optional<int>         coreCount{};    // Number of CPU cores (mapping to 'coreCount')
+    std::optional<int>         onlineMode{};   // 1: online, 0: offline (mapping to 'onlineMode')
+    std::optional<int>         playerAmount{}; // Number of online players (mapping to 'players')
 
-    std::optional<std::string> bukkitVersion; // Bukkit version (mapping to 'minecraftVersion')
+    std::optional<std::string> bukkitVersion{}; // Bukkit version (mapping to 'minecraftVersion')
 
     // Special fields, parsed to OS
     // (due to the special behavior of the bstats backend, these two fields need to exist together)
-    std::optional<std::string> osName;    // Operating system name (Hard coding)
-    std::optional<std::string> osVersion; // Operating system version
+    std::optional<std::string> osName{};    // Operating system name (Hard coding)
+    std::optional<std::string> osVersion{}; // Operating system version
 
     // Useless field (relative to Bedrock)
-    [[deprecated]] std::optional<std::string> bukkitName;  // Bukkit name (Hard coding) (mapping to 'serverSoftware')
-    [[deprecated]] std::optional<std::string> javaVersion; // Java version
+    [[deprecated]] std::optional<std::string> bukkitName{};  // Bukkit name (Hard coding) (mapping to 'serverSoftware')
+    [[deprecated]] std::optional<std::string> javaVersion{}; // Java version
 
     [[nodiscard]] inline static BukkitProtocolPayload
-    make(std::string_view serverUUID, int pluginId, std::string_view pluginVersion) noexcept {
+    create(std::string_view serverUUID, int pluginId, std::string_view pluginVersion) noexcept {
         BukkitProtocolPayload payload{};
         payload.serverUUID            = serverUUID;
         payload.service.id            = pluginId;
